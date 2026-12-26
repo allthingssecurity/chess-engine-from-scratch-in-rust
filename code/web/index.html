@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>gaja</title>
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="page.js"></script>
+  </head>
+  <body>
+    <h1>gaja</h1>
+    <div id="board"></div>
+    <p id="says" role="status">Loading the engine...</p>
+    <p id="buttons">
+      <button id="white">New game as White</button>
+      <button id="black">New game as Black</button>
+      <button id="back">Take back</button>
+      <label>
+        It looks at
+        <select id="budget">
+          <option value="2000">2,000</option>
+          <option value="50000">50,000</option>
+          <option value="500000" selected>500,000</option>
+          <option value="3000000">3,000,000</option>
+        </select>
+        positions
+      </label>
+    </p>
+    <dialog id="becomes">
+      <button value="q">Queen</button>
+      <button value="r">Rook</button>
+      <button value="b">Bishop</button>
+      <button value="n">Knight</button>
+    </dialog>
+  </body>
+</html>

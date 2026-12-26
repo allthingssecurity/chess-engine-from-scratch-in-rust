@@ -1,5 +1,5 @@
 [workspace]
-members = ["gaja"]
+members = ["gaja", "add", "web-engine"]
 resolver = "2"
 
 [profile.dev]

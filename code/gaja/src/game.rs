@@ -9,7 +9,7 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new() -> Game {
+    pub fn start() -> Game {
         Game {
             past: vec![Board::read(START).unwrap()],
         }
@@ -63,7 +63,7 @@ mod tests {
     use super::*;
 
     fn game(names: &str) -> Game {
-        let mut game = Game::new();
+        let mut game = Game::start();
         for name in names.split_whitespace() {
             assert!(game.play(name), "{name}");
         }

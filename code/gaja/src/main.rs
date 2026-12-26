@@ -1,13 +1,8 @@
 //! gaja, a small chess engine.
 
-mod board;
-mod game;
-mod moves;
-mod score;
-mod search;
-
-use board::{Board, START, Side};
-use game::Game;
+use gaja::board::{Board, START, Side};
+use gaja::game::Game;
+use gaja::{moves, score, search};
 use std::io::Write;
 
 fn number(word: &str) -> Result<u32, String> {
@@ -32,7 +27,7 @@ fn told(found: &search::Thought) -> String {
 
 /// A game in the terminal. You have the pieces of this side.
 fn play(you: Side) -> Result<(), String> {
-    let mut game = Game::new();
+    let mut game = Game::start();
     game.now().show();
     while game.over().is_none() {
         if game.now().turn != you {

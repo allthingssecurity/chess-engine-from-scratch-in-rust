@@ -172,6 +172,14 @@ impl Board {
             && self.passing == other.passing
     }
 
+    /// The 64 squares as 64 letters, from a1 to h8, with dots for the empty.
+    pub fn letters(&self) -> String {
+        self.squares
+            .iter()
+            .map(|square| square.map_or('.', letter))
+            .collect()
+    }
+
     /// Print the board, White at the bottom.
     pub fn show(&self) {
         for row in (0..8).rev() {

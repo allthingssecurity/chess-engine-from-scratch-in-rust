@@ -1,0 +1,5 @@
+name = "my-chess-engine"
+compatibility_date = "2026-12-26"
+
+[assets]
+directory = "./web"

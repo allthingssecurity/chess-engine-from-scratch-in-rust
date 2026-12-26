@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Two numbers</title>
+<p id="answer">...</p>
+<script type="module">
+  const file = await fetch("add.wasm");
+  const { instance } = await WebAssembly.instantiateStreaming(file);
+  const sum = instance.exports.add(2, 3);
+  document.getElementById("answer").textContent = `2 + 3 = ${sum}`;
+</script>
