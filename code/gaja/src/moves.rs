@@ -222,8 +222,16 @@ pub fn in_check(board: &Board, side: Side) -> bool {
 
 /// All the moves of the side whose turn it is.
 pub fn moves(board: &Board) -> Vec<Move> {
+    moves_with(board, |_| true)
+}
+
+/// Only the moves for which `wanted` says yes. It is asked first, because
+/// finding out whether the king is safe takes much longer.
+pub fn moves_with(board: &Board, wanted: impl Fn(Move) -> bool) -> Vec<Move> {
     let mut list = tries(board);
-    list.retain(|&next| !in_check(&play(board, next), board.turn));
+    list.retain(|&next| {
+        wanted(next) && !in_check(&play(board, next), board.turn)
+    });
     list
 }
 

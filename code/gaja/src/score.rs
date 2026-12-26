@@ -1,7 +1,7 @@
 //! The equation: a table, where every piece brings one number, and patterns,
 //! which look at all the pieces together. Above zero is good for White.
 
-use crate::board::{Board, Kind, Side};
+use crate::board::{Board, Kind, Piece, Side};
 use crate::moves::jumps;
 use crate::search::MATE;
 
@@ -33,20 +33,31 @@ pub const PLACES: usize = 2 * 6 * 64;
 /// How many groups there are, by the number of pieces on the board.
 pub const GROUPS: usize = 8;
 
+/// How a side turns the board. Black turns the rows around, and a side whose
+/// king is on the right half turns the columns around too.
+pub fn turn(board: &Board, side: Side) -> usize {
+    let rows = if side == Side::White { 0 } else { 56 };
+    match board.king(side) {
+        Some(king) if king % 8 >= 4 => rows ^ 7,
+        _ => rows,
+    }
+}
+
+/// The place of a piece in the view of a side that turns the board like this.
+pub fn place(piece: Piece, square: usize, side: Side, turn: usize) -> usize {
+    let half = if piece.side == side { 0 } else { PLACES / 2 };
+    half + piece.kind as usize * 64 + (square ^ turn)
+}
+
 /// The board as one side sees it: the places of all the pieces.
 pub fn view(board: &Board, side: Side) -> Vec<usize> {
-    let mut turn = if side == Side::White { 0 } else { 56 };
-    if board.king(side).is_some_and(|king| king % 8 >= 4) {
-        turn ^= 7;
-    }
-    let mut places = Vec::new();
-    for (square, piece) in board.squares.iter().enumerate() {
-        if let Some(piece) = *piece {
-            let half = if piece.side == side { 0 } else { PLACES / 2 };
-            places.push(half + piece.kind as usize * 64 + (square ^ turn));
-        }
-    }
-    places
+    let turn = turn(board, side);
+    let pieces = board.squares.iter().enumerate();
+    pieces
+        .filter_map(|(square, piece)| {
+            piece.map(|piece| place(piece, square, side, turn))
+        })
+        .collect()
 }
 
 /// The group of a position: 0 with up to 5 pieces, 7 with 30 and more.

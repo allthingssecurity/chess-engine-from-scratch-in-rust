@@ -2,6 +2,7 @@
 //! `ask`, and reads the answer from the same place.
 
 use gaja::game::Game;
+use gaja::quick::Quick;
 use gaja::score::{Equation, pawns};
 use gaja::{moves, search};
 use std::cell::RefCell;
@@ -47,7 +48,7 @@ fn answer(question: &str) -> String {
     if budget > 0
         && game.over().is_none()
         && let Some(found) =
-            search::think(&game.past, &Equation::best(), budget)
+            search::think(&game.past, &Quick::new(&Equation::best()), budget)
     {
         game.play_move(found.best);
         told = format!(

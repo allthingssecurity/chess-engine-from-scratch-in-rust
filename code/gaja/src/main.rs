@@ -3,6 +3,7 @@
 use gaja::board::{Board, START, Side};
 use gaja::game::Game;
 use gaja::learn::Example;
+use gaja::quick::Quick;
 use gaja::score::Equation;
 use gaja::{contest, learn, moves, score, search};
 use std::io::Write;
@@ -33,9 +34,11 @@ fn play(you: Side) -> Result<(), String> {
     game.now().show();
     while game.over().is_none() {
         if game.now().turn != you {
-            if let Some(found) =
-                search::think(&game.past, &Equation::best(), BUDGET)
-            {
+            if let Some(found) = search::think(
+                &game.past,
+                &Quick::new(&Equation::best()),
+                BUDGET,
+            ) {
                 println!("gaja> {}", told(&found));
                 game.play_move(found.best);
                 game.now().show();
@@ -111,9 +114,11 @@ fn run(words: &[&str]) -> Result<(), String> {
         ["rank", depth, position] => {
             let board = Board::read(position)?;
             let mut last = None;
-            for (next, score) in
-                search::rank(&board, &Equation::best(), number(depth)?)
-            {
+            for (next, score) in search::rank(
+                &board,
+                &Quick::new(&Equation::best()),
+                number(depth)?,
+            ) {
                 if last != Some(score) {
                     if last.is_some() {
                         println!();
@@ -129,7 +134,7 @@ fn run(words: &[&str]) -> Result<(), String> {
             let board = Board::read(position)?;
             match search::think(
                 &[board],
-                &Equation::best(),
+                &Quick::new(&Equation::best()),
                 number(budget)?.into(),
             ) {
                 Some(found) => println!("{}", told(&found)),
@@ -164,8 +169,12 @@ fn run(words: &[&str]) -> Result<(), String> {
         }
         ["match", a, b, pairs] => {
             let (one, two) = (equation(a)?, equation(b)?);
-            let [won, drawn, lost] =
-                contest::contest(&one, &two, number(pairs)?.into(), 5000);
+            let [won, drawn, lost] = contest::contest(
+                &Quick::new(&one),
+                &Quick::new(&two),
+                number(pairs)?.into(),
+                5000,
+            );
             println!("{a} against {b}: {won} won, {drawn} drawn, {lost} lost");
         }
         ["play"] => play(Side::White)?,
