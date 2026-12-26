@@ -60,6 +60,14 @@ fn step(from: usize, (right, up): Step) -> Option<usize> {
     }
 }
 
+/// How many squares can a knight jump to from here, on an empty board?
+pub fn jumps(square: usize) -> i32 {
+    KNIGHT
+        .iter()
+        .filter(|&&way| step(square, way).is_some())
+        .count() as i32
+}
+
 /// Knight and king: one step in each direction.
 fn one_step(board: &Board, from: usize, steps: &[Step], list: &mut Vec<Move>) {
     for &way in steps {
