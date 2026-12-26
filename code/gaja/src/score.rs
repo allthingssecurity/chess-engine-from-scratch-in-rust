@@ -110,7 +110,7 @@ impl Equation {
 
     /// The equation that the engine plays with.
     pub fn best() -> Equation {
-        let file = include_bytes!("../../data/sixty-four.cheq");
+        let file = include_bytes!("../../data/thousand.cheq");
         Equation::read(file).unwrap()
     }
 
@@ -182,31 +182,49 @@ impl Equation {
             let four = bytes.get(4 * i..4 * i + 4).unwrap_or(&[0; 4]);
             u32::from_le_bytes(four.try_into().unwrap())
         });
-        if head[0] != u32::from_le_bytes(*b"CHEQ") || head[1] != 1 {
+        if head[0] != u32::from_le_bytes(*b"CHEQ")
+            || !(1..=3).contains(&head[1])
+        {
             return Err("this is not an equation that we can read".to_string());
         }
         let patterns = head[2] as usize;
-        let count = 2 * PLACES + GROUPS + patterns * (PLACES + 1 + 2 * GROUPS);
-        if patterns > 4096 || bytes.len() != 12 + 4 * count {
-            return Err("the file has the wrong length".to_string());
+        if patterns > 4096 {
+            return Err("these are too many patterns".to_string());
         }
-        let (fours, _) = bytes[12..].as_chunks();
-        let mut all = fours.iter().map(|&four| f32::from_le_bytes(four));
-        let mut take = |count: usize, unit: f32| -> Vec<f32> {
-            all.by_ref()
-                .take(count)
-                .map(|number| number / unit)
-                .collect()
+        // Version 3 has one more number at the front, which is 1 for us, and
+        // it needs only two bytes for what a piece adds, in steps of 1/255.
+        let short = head[1] == 3;
+        let mut rest = &bytes[if short { 16 } else { 12 }..];
+        let mut take = |count: usize, size: usize, unit: f32| {
+            let part;
+            (part, rest) = rest
+                .split_at_checked(count * size)
+                .ok_or("the file is too short")?;
+            let number = |bytes: &[u8]| match *bytes {
+                [a, b] => f32::from(i16::from_le_bytes([a, b])),
+                [a, b, c, d] => f32::from_le_bytes([a, b, c, d]),
+                _ => 0.0,
+            };
+            Ok::<Vec<f32>, String>(
+                part.chunks(size)
+                    .map(|bytes| number(bytes) / unit)
+                    .collect(),
+            )
         };
-        let table = take(2 * PLACES, 100.0);
-        Ok(Equation {
+        let (size, unit) = if short { (2, 255.0) } else { (4, 1.0) };
+        let table = take(2 * PLACES, 4, 100.0)?;
+        let equation = Equation {
             patterns,
             table: table.as_chunks().0.to_vec(),
-            base: take(GROUPS, 100.0),
-            numbers: take(PLACES * patterns, 1.0),
-            start: take(patterns, 1.0),
-            worth: take(2 * GROUPS * patterns, 100.0),
-        })
+            base: take(GROUPS, 4, 100.0)?,
+            numbers: take(PLACES * patterns, size, unit)?,
+            start: take(patterns, size, unit)?,
+            worth: take(2 * GROUPS * patterns, 4, 100.0)?,
+        };
+        if !rest.is_empty() {
+            return Err("the file is too long".to_string());
+        }
+        Ok(equation)
     }
 }
 
@@ -267,7 +285,7 @@ mod tests {
     fn a_written_equation_can_be_read_again() {
         let equation = Equation::best();
         let again = Equation::read(&equation.write()).unwrap();
-        assert_eq!(again.patterns, 64);
+        assert_eq!(again.patterns, 1024);
         assert_eq!(again.score(&board(GAME)), equation.score(&board(GAME)));
         for bytes in [&b""[..], b"CHEQ", b"something else, and long enough"] {
             assert!(Equation::read(bytes).is_err());
