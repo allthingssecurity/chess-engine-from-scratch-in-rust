@@ -40,6 +40,8 @@ pub struct Board {
     pub castling: [bool; 4],
     /// The square a pawn has just jumped over.
     pub passing: Option<usize>,
+    /// Moves since a pawn moved or something was taken.
+    pub still: u32,
 }
 
 /// The position every game of chess starts from.
@@ -152,12 +154,22 @@ impl Board {
             });
         let passing = named(parts.next().unwrap_or("-"))
             .filter(|&square| squares[square].is_none());
+        let still = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
         Ok(Board {
             squares,
             turn,
             castling,
             passing,
+            still,
         })
+    }
+
+    /// The same position: the same pieces, and the same moves are possible.
+    pub fn same(&self, other: &Board) -> bool {
+        self.turn == other.turn
+            && self.squares == other.squares
+            && self.castling == other.castling
+            && self.passing == other.passing
     }
 
     /// Print the board, White at the bottom.

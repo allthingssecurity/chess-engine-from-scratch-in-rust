@@ -269,6 +269,15 @@ fn tries(board: &Board) -> Vec<Move> {
     list
 }
 
+/// What this move takes.
+pub fn taken(board: &Board, next: Move) -> Option<Kind> {
+    let pawn = board.squares[next.from].map(|piece| piece.kind);
+    if board.passing == Some(next.to) && pawn == Some(Kind::Pawn) {
+        return Some(Kind::Pawn);
+    }
+    board.squares[next.to].map(|piece| piece.kind)
+}
+
 /// The board after a move. The old board stays as it is.
 pub fn play(board: &Board, played: Move) -> Board {
     let Move { from, to, becomes } = played;
@@ -277,8 +286,12 @@ pub fn play(board: &Board, played: Move) -> Board {
     next.squares[from] = None;
     next.turn = board.turn.other();
     next.passing = None;
+    next.still += 1;
 
     let kind = board.squares[from].map(|piece| piece.kind);
+    if kind == Some(Kind::Pawn) || board.squares[to].is_some() {
+        next.still = 0;
+    }
     if kind == Some(Kind::Pawn) {
         if from.abs_diff(to) == 16 {
             next.passing = Some((from + to) / 2);

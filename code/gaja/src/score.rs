@@ -5,7 +5,7 @@ use crate::moves::jumps;
 use crate::search::MATE;
 
 /// What a kind of piece is worth, in hundredths of a pawn.
-fn worth(kind: Kind) -> i32 {
+pub fn worth(kind: Kind) -> i32 {
     match kind {
         Kind::Pawn => 100,
         Kind::Knight => 300,

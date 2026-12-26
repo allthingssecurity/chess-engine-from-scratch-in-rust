@@ -1,17 +1,73 @@
 //! gaja, a small chess engine.
 
 mod board;
+mod game;
 mod moves;
 mod score;
 mod search;
 
-use board::{Board, START};
+use board::{Board, START, Side};
+use game::Game;
+use std::io::Write;
 
 fn number(word: &str) -> Result<u32, String> {
     match word.parse() {
         Ok(depth) if depth > 0 => Ok(depth),
         _ => Err(format!("{word} is not a number of moves")),
     }
+}
+
+/// How many positions the engine looks at before it answers.
+const BUDGET: u64 = 200_000;
+
+fn told(found: &search::Thought) -> String {
+    format!(
+        "{}  {}  {} moves ahead, {} positions",
+        found.best.name(),
+        score::pawns(found.score),
+        found.depth,
+        found.seen
+    )
+}
+
+/// A game in the terminal. You have the pieces of this side.
+fn play(you: Side) -> Result<(), String> {
+    let mut game = Game::new();
+    game.now().show();
+    while game.over().is_none() {
+        if game.now().turn != you {
+            if let Some(found) = search::think(&game.past, BUDGET) {
+                println!("gaja> {}", told(&found));
+                game.play_move(found.best);
+                game.now().show();
+            }
+            continue;
+        }
+        if game.check() {
+            println!("your king is attacked");
+        }
+        print!("you> ");
+        std::io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap_or(0) == 0 {
+            println!();
+            return Ok(());
+        }
+        match line.trim() {
+            "stop" => return Ok(()),
+            "back" if game.past.len() > 2 => {
+                game.past.truncate(game.past.len() - 2);
+                game.now().show();
+            }
+            name => {
+                if !game.play(name) {
+                    println!("not a move here; type it like e2e4");
+                }
+            }
+        }
+    }
+    println!("{}", game.over().unwrap_or_default());
+    Ok(())
 }
 
 fn run(words: &[&str]) -> Result<(), String> {
@@ -51,18 +107,17 @@ fn run(words: &[&str]) -> Result<(), String> {
             }
             println!();
         }
-        ["work", depth, position] => {
-            let (board, depth) = (Board::read(position)?, number(depth)?);
-            let mut seen = 0;
-            let found = search::look(&board, depth, &mut seen);
-            println!("every move:  {seen} positions, {}", score::pawns(found));
-            seen = 0;
-            let (low, high) = search::NOTHING_YET;
-            let found = search::look_less(&board, depth, low, high, &mut seen);
-            println!("with skips:  {seen} positions, {}", score::pawns(found));
+        ["best", budget, position] => {
+            let board = Board::read(position)?;
+            match search::think(&[board], number(budget)?.into()) {
+                Some(found) => println!("{}", told(&found)),
+                None => println!("there is no move"),
+            }
         }
+        ["play"] => play(Side::White)?,
+        ["play", "black"] => play(Side::Black)?,
         _ => println!(
-            "gaja {}\n\n  show [position]\n  moves <position>\n  count <moves> [position]\n  score <position>\n  rank <moves> <position>\n  work <moves> <position>",
+            "gaja {}\n\n  show [position]\n  moves <position>\n  count <moves> [position]\n  score <position>\n  rank <moves> <position>\n  best <positions> <position>\n  play [black]",
             env!("CARGO_PKG_VERSION")
         ),
     }
