@@ -5,7 +5,7 @@ use gaja::game::Game;
 use gaja::learn::Example;
 use gaja::quick::Quick;
 use gaja::score::Equation;
-use gaja::{contest, learn, moves, score, search};
+use gaja::{contest, learn, moves, score, search, why};
 use std::io::Write;
 
 fn number(word: &str) -> Result<u32, String> {
@@ -86,6 +86,40 @@ fn equation(name: &str) -> Result<Equation, String> {
     }
 }
 
+/// The score, the patterns that matter most, and what each piece is worth.
+fn why(board: &Board) {
+    let equation = Equation::best();
+    let brings = why::patterns(&equation, board);
+    let score = equation.score(board);
+    let all: f32 = brings.iter().sum();
+    println!("score     {:>5}", score::pawns(score));
+    println!("table     {:+.2}", score as f32 / 100.0 - all);
+    println!("patterns  {all:+.2}");
+    let mut order: Vec<usize> = (0..brings.len()).collect();
+    order.sort_by(|&a, &b| brings[b].abs().total_cmp(&brings[a].abs()));
+    for &pattern in order.iter().take(3) {
+        println!("  number {pattern:2}  {:+.2}", brings[pattern]);
+    }
+    println!();
+    let worth = why::pieces(&equation, board);
+    for row in (0..8).rev() {
+        print!("{}", row + 1);
+        for column in 0..8 {
+            let square = row * 8 + column;
+            match (worth[square], board.squares[square]) {
+                (Some(worth), _) => print!("{:>7}", score::pawns(worth)),
+                (None, Some(_)) => print!("{:>7}", "king"),
+                (None, None) => print!("{:>7}", "."),
+            }
+        }
+        println!();
+    }
+    for column in "abcdefgh".chars() {
+        print!("{column:>7}");
+    }
+    println!();
+}
+
 fn run(words: &[&str]) -> Result<(), String> {
     match words {
         ["show"] => Board::read(START)?.show(),
@@ -110,6 +144,17 @@ fn run(words: &[&str]) -> Result<(), String> {
                 "{}",
                 score::pawns(Equation::best().score(&Board::read(position)?))
             );
+        }
+        ["why", position] => why(&Board::read(position)?),
+        ["draw", pattern, to] => {
+            let equation = Equation::best();
+            let pattern = pattern
+                .parse()
+                .ok()
+                .filter(|&pattern| pattern < equation.patterns)
+                .ok_or("there is no such pattern")?;
+            std::fs::write(to, why::drawing(&equation, pattern))
+                .map_err(|e| format!("{to}: {e}"))?;
         }
         ["rank", depth, position] => {
             let board = Board::read(position)?;
@@ -180,7 +225,7 @@ fn run(words: &[&str]) -> Result<(), String> {
         ["play"] => play(Side::White)?,
         ["play", "black"] => play(Side::Black)?,
         _ => println!(
-            "gaja {}\n\n  show [position]\n  moves <position>\n  count <moves> [position]\n  score <position>\n  rank <moves> <position>\n  best <positions> <position>\n  play [black]\n  learn <patterns> <positions file> <equation file>\n  match <equation> <equation> <pairs of games>",
+            "gaja {}\n\n  show [position]\n  moves <position>\n  count <moves> [position]\n  score <position>\n  why <position>\n  draw <pattern> <svg file>\n  rank <moves> <position>\n  best <positions> <position>\n  play [black]\n  learn <patterns> <positions file> <equation file>\n  match <equation> <equation> <pairs of games>",
             env!("CARGO_PKG_VERSION")
         ),
     }

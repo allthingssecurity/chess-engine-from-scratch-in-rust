@@ -8,3 +8,4 @@ pub mod moves;
 pub mod quick;
 pub mod score;
 pub mod search;
+pub mod why;
