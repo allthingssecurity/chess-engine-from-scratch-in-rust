@@ -1,0 +1,6 @@
+[workspace]
+members = ["gaja"]
+resolver = "2"
+
+[profile.dev]
+opt-level = 1
