@@ -1,4 +1,5 @@
-//! The board: 64 squares in one list, and whose turn it is.
+//! The board: 64 squares in one list, whose turn it is, and what the special
+//! moves have to remember.
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -35,10 +36,14 @@ pub struct Piece {
 pub struct Board {
     pub squares: [Option<Piece>; 64],
     pub turn: Side,
+    /// May White castle short, White long, Black short, Black long?
+    pub castling: [bool; 4],
+    /// The square a pawn has just jumped over.
+    pub passing: Option<usize>,
 }
 
 /// The position every game of chess starts from.
-pub const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w";
+pub const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -";
 
 /// The number of a square: a1 is 0, b1 is 1, and h8 is 63.
 pub fn square(column: usize, row: usize) -> usize {
@@ -49,6 +54,11 @@ pub fn square(column: usize, row: usize) -> usize {
 pub fn name(square: usize) -> String {
     let column = b"abcdefgh"[square % 8] as char;
     format!("{column}{}", square / 8 + 1)
+}
+
+/// The number of a square from its name: "a1" is 0.
+fn named(name: &str) -> Option<usize> {
+    (0..64).find(|&square| self::name(square) == name)
 }
 
 /// The letter of a piece. White has capitals.
@@ -131,7 +141,23 @@ impl Board {
                 );
             }
         };
-        Ok(Board { squares, turn })
+        let may = parts.next().unwrap_or("-");
+        // Only believe it if the king and the rook are still at home.
+        let castling = [('K', 4, 7), ('Q', 4, 0), ('k', 60, 63), ('q', 60, 56)]
+            .map(|(sign, king, rook)| {
+                let (k, r) = if king == 4 { ('K', 'R') } else { ('k', 'r') };
+                may.contains(sign)
+                    && squares[king] == piece(k)
+                    && squares[rook] == piece(r)
+            });
+        let passing = named(parts.next().unwrap_or("-"))
+            .filter(|&square| squares[square].is_none());
+        Ok(Board {
+            squares,
+            turn,
+            castling,
+            passing,
+        })
     }
 
     /// Print the board, White at the bottom.
@@ -187,6 +213,13 @@ mod tests {
         );
         assert_eq!(board.squares.iter().flatten().count(), 14);
         assert!(board.turn == Side::White);
+    }
+
+    #[test]
+    fn reading_keeps_what_the_special_moves_need() {
+        let board = Board::read("4k2r/8/8/8/4P3/8/8/R3K3 b KQkq e3").unwrap();
+        assert_eq!(board.castling, [false, true, true, false]);
+        assert_eq!(board.passing, Some(20));
     }
 
     #[test]

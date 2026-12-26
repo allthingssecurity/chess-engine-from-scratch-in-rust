@@ -10,18 +10,25 @@ fn run(words: &[&str]) -> Result<(), String> {
         ["show"] => Board::read(START)?.show(),
         ["show", position] => Board::read(position)?.show(),
         ["moves", position] => {
-            let list = moves::moves(&Board::read(position)?);
+            let board = Board::read(position)?;
+            let list = moves::moves(&board);
             let names: Vec<String> = list.iter().map(|m| m.name()).collect();
-            println!("{} moves: {}", names.len(), names.join(" "));
+            if names.is_empty() {
+                println!("{}", moves::ending(&board));
+            } else {
+                let word = if names.len() == 1 { "move" } else { "moves" };
+                println!("{} {word}: {}", names.len(), names.join(" "));
+            }
         }
-        ["count", depth] => {
+        ["count", depth, position @ ..] if position.len() < 2 => {
             let depth = depth
                 .parse()
                 .map_err(|_| format!("{depth} is not a number of moves"))?;
-            println!("{}", moves::count(&Board::read(START)?, depth));
+            let board = Board::read(position.first().unwrap_or(&START))?;
+            println!("{}", moves::count(&board, depth));
         }
         _ => println!(
-            "gaja {}\n\n  show [position]\n  moves <position>\n  count <moves>",
+            "gaja {}\n\n  show [position]\n  moves <position>\n  count <moves> [position]",
             env!("CARGO_PKG_VERSION")
         ),
     }
