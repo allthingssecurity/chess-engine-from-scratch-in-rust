@@ -3,8 +3,11 @@
 use crate::game::Game;
 use crate::moves::moves;
 use crate::quick::Quick;
-use crate::search::think;
+use crate::search::{Ideas, think};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
+/// An equation, and the ideas that its search uses.
+pub type Player<'a> = (&'a Quick, Ideas);
 
 /// Numbers that look random, but are the same each time.
 pub struct Dice(pub u64);
@@ -36,11 +39,11 @@ fn opening(number: u64) -> Game {
 }
 
 /// Play to the end. 1 if White wins, -1 if Black wins, 0 for a draw.
-fn finish(mut game: Game, white: &Quick, black: &Quick, budget: u64) -> i32 {
+fn finish(mut game: Game, white: Player, black: Player, budget: u64) -> i32 {
     while game.over().is_none() {
         let white_moves = game.past.len() % 2 == 1;
-        let equation = if white_moves { white } else { black };
-        match think(&game.past, equation, budget) {
+        let (quick, ideas) = if white_moves { white } else { black };
+        match think(&game.past, quick, ideas, budget) {
             Some(found) => game.play_move(found.best),
             None => break,
         }
@@ -57,7 +60,7 @@ fn finish(mut game: Game, white: &Quick, black: &Quick, budget: u64) -> i32 {
 
 /// `pairs` openings, each played twice with the colours changed. The result is
 /// how often the first equation has won, drawn and lost.
-pub fn contest(a: &Quick, b: &Quick, pairs: u64, budget: u64) -> [u64; 3] {
+pub fn contest(a: Player, b: Player, pairs: u64, budget: u64) -> [u64; 3] {
     let next = AtomicU64::new(0);
     let sums = [const { AtomicU64::new(0) }; 3];
     let hands = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -88,8 +91,9 @@ mod tests {
 
     #[test]
     fn a_equation_against_itself_is_even() {
-        let equation = Quick::new(&Equation::first());
-        let [won, drawn, lost] = contest(&equation, &equation, 4, 300);
+        let quick = Quick::new(&Equation::first());
+        let player = (&quick, Ideas::ALL);
+        let [won, drawn, lost] = contest(player, player, 4, 300);
         assert_eq!((won, won + drawn + lost), (lost, 8));
     }
 

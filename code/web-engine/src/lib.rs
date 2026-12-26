@@ -47,8 +47,12 @@ fn answer(question: &str) -> String {
     let mut told = String::new();
     if budget > 0
         && game.over().is_none()
-        && let Some(found) =
-            search::think(&game.past, &Quick::new(&Equation::best()), budget)
+        && let Some(found) = search::think(
+            &game.past,
+            &Quick::new(&Equation::best()),
+            search::Ideas::ALL,
+            budget,
+        )
     {
         game.play_move(found.best);
         told = format!(

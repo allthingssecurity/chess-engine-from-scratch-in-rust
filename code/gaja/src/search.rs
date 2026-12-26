@@ -4,6 +4,8 @@ use crate::board::{Board, Side};
 use crate::moves::{Move, in_check, moves, moves_with, play, taken};
 use crate::quick::{Quick, Sums};
 use crate::score::worth;
+use std::cmp::Reverse;
+use std::collections::HashMap;
 
 /// More than all the pieces together.
 pub const MATE: i32 = 100_000;
@@ -21,8 +23,33 @@ pub struct Thought {
     pub seen: u64,
 }
 
+/// Three ideas that can be switched on and off, to test them.
+#[derive(Clone, Copy, Default)]
+pub struct Ideas {
+    /// Begin with the move that was best in this position before.
+    pub remember: bool,
+    /// Prefer quiet moves that were often best elsewhere.
+    pub count: bool,
+    /// Look less deep at the moves that come late.
+    pub skim: bool,
+}
+
+impl Ideas {
+    /// What the engine plays with.
+    pub const ALL: Ideas = Ideas {
+        remember: true,
+        count: true,
+        skim: true,
+    };
+}
+
 pub struct Search<'a> {
     quick: &'a Quick,
+    ideas: Ideas,
+    /// The best move of each position that we have looked at.
+    best: HashMap<u64, Move>,
+    /// How often was it best to move this piece to this square?
+    good: Vec<u64>,
     seen: u64,
     budget: u64,
     /// The positions of the game, and then those on the way to this one.
@@ -52,10 +79,24 @@ fn promise(board: &Board, next: Move) -> i32 {
     gain + turned - own
 }
 
+/// The place in the list of good moves: which piece goes to which square.
+fn habit(board: &Board, next: Move) -> usize {
+    let piece = board.squares[next.from].map_or(0, |piece| piece.number());
+    piece * 64 + next.to
+}
+
 impl<'a> Search<'a> {
-    pub fn new(past: &[Board], quick: &'a Quick, budget: u64) -> Self {
+    pub fn new(
+        past: &[Board],
+        quick: &'a Quick,
+        ideas: Ideas,
+        budget: u64,
+    ) -> Self {
         Search {
             quick,
+            ideas,
+            best: HashMap::new(),
+            good: vec![0; 12 * 64],
             seen: 0,
             budget,
             past: past.to_vec(),
@@ -85,12 +126,32 @@ impl<'a> Search<'a> {
         if list.is_empty() {
             return ending(board, depth);
         }
-        list.sort_by_cached_key(|&next| -promise(board, next));
+        self.sort(board, &mut list);
         self.past.push(board.clone());
-        for next in list {
+        let mut best = None;
+        for (number, next) in list.into_iter().enumerate() {
             let after = play(board, next);
             let new = self.quick.after(sums, board, &after);
+            let better = |found: i32, low: i32, high: i32| match board.turn {
+                Side::White => found > low,
+                Side::Black => found < high,
+            };
+            if self.ideas.skim
+                && number >= 4
+                && depth >= 3
+                && promise(board, next) == 0
+                && !in_check(board, board.turn)
+            {
+                // A late and quiet move gets only a short look at first.
+                let found = self.look(&after, &new, depth - 2, low, high);
+                if !better(found, low, high) {
+                    continue;
+                }
+            }
             let found = self.look(&after, &new, depth - 1, low, high);
+            if better(found, low, high) {
+                best = Some(next);
+            }
             match board.turn {
                 Side::White => low = low.max(found),
                 Side::Black => high = high.min(found),
@@ -100,9 +161,36 @@ impl<'a> Search<'a> {
             }
         }
         self.past.pop();
+        if let Some(best) = best
+            && self.seen < self.budget
+        {
+            self.learn(board, best, depth);
+        }
         match board.turn {
             Side::White => low,
             Side::Black => high,
+        }
+    }
+
+    /// The moves that are probably best come first.
+    fn sort(&self, board: &Board, list: &mut [Move]) {
+        let known = self.best.get(&board.key()).copied();
+        list.sort_by_cached_key(|&next| {
+            (
+                known != Some(next),
+                -promise(board, next),
+                Reverse(self.good[habit(board, next)]),
+            )
+        });
+    }
+
+    /// Keep in mind that this move was the best one here.
+    fn learn(&mut self, board: &Board, best: Move, depth: u32) {
+        if self.ideas.remember {
+            self.best.insert(board.key(), best);
+        }
+        if self.ideas.count && promise(board, best) == 0 {
+            self.good[habit(board, best)] += u64::from(depth * depth);
         }
     }
 
@@ -155,11 +243,16 @@ impl<'a> Search<'a> {
 }
 
 /// Look one move ahead, then two, then three, until the budget is spent.
-pub fn think(past: &[Board], quick: &Quick, budget: u64) -> Option<Thought> {
+pub fn think(
+    past: &[Board],
+    quick: &Quick,
+    ideas: Ideas,
+    budget: u64,
+) -> Option<Thought> {
     let board = past.last()?;
     let mut list = moves(board);
     list.sort_by_cached_key(|&next| -promise(board, next));
-    let mut search = Search::new(past, quick, u64::MAX);
+    let mut search = Search::new(past, quick, ideas, u64::MAX);
     let mut thought = None;
     for depth in 1..=100 {
         let (mut low, mut high) = NOTHING_YET;
@@ -201,8 +294,12 @@ pub fn rank(board: &Board, quick: &Quick, depth: u32) -> Vec<(Move, i32)> {
     let mut list: Vec<(Move, i32)> = moves(board)
         .into_iter()
         .map(|next| {
-            let mut search =
-                Search::new(std::slice::from_ref(board), quick, u64::MAX);
+            let mut search = Search::new(
+                std::slice::from_ref(board),
+                quick,
+                Ideas::default(),
+                u64::MAX,
+            );
             let after = play(board, next);
             (
                 next,
@@ -237,7 +334,13 @@ mod tests {
     }
 
     fn best(position: &str, budget: u64) -> Thought {
-        think(&[Board::read(position).unwrap()], &first(), budget).unwrap()
+        think(
+            &[Board::read(position).unwrap()],
+            &first(),
+            Ideas::ALL,
+            budget,
+        )
+        .unwrap()
     }
 
     /// The slow and simple way: no skipping, no order.
@@ -301,13 +404,9 @@ mod tests {
             for depth in 1..=2 {
                 let equation = first();
                 let (low, high) = NOTHING_YET;
-                let found = Search::new(&[], &equation, u64::MAX).look(
-                    &board,
-                    &equation.sums(&board),
-                    depth,
-                    low,
-                    high,
-                );
+                let found =
+                    Search::new(&[], &equation, Ideas::default(), u64::MAX)
+                        .look(&board, &equation.sums(&board), depth, low, high);
                 assert_eq!(found, plain(&board, depth), "{position}, {depth}");
             }
         }
@@ -348,7 +447,10 @@ mod tests {
         let before = play(&board, king);
         let other = play(&board, moves(&board)[0]);
         let past = [before, other, board];
-        assert_eq!(think(&past, &first(), 2000).unwrap().best, king);
-        assert_eq!(think(&past, &first(), 2000).unwrap().score, 0);
+        assert_eq!(
+            think(&past, &first(), Ideas::ALL, 2000).unwrap().best,
+            king
+        );
+        assert_eq!(think(&past, &first(), Ideas::ALL, 2000).unwrap().score, 0);
     }
 }

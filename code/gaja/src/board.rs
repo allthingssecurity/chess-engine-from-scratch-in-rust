@@ -32,6 +32,13 @@ pub struct Piece {
     pub kind: Kind,
 }
 
+impl Piece {
+    /// 0 to 11, a number for each kind and side.
+    pub fn number(self) -> usize {
+        self.kind as usize * 2 + self.side as usize
+    }
+}
+
 #[derive(Clone)]
 pub struct Board {
     pub squares: [Option<Piece>; 64],
@@ -171,6 +178,18 @@ impl Board {
             kind: Kind::King,
         });
         self.squares.iter().position(|&piece| piece == king)
+    }
+
+    /// A number for the position. Two different positions nearly always get
+    /// different numbers.
+    pub fn key(&self) -> u64 {
+        let mut key = self.turn as u64;
+        for piece in self.squares {
+            let number = piece.map_or(0, |piece| 1 + piece.number() as u64);
+            key = (key ^ number).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            key = key.rotate_left(23);
+        }
+        key
     }
 
     /// The same position: the same pieces, and the same moves are possible.

@@ -5,6 +5,7 @@ use gaja::game::Game;
 use gaja::learn::Example;
 use gaja::quick::Quick;
 use gaja::score::Equation;
+use gaja::search::Ideas;
 use gaja::{contest, learn, moves, score, search, why};
 use std::io::Write;
 
@@ -37,6 +38,7 @@ fn play(you: Side) -> Result<(), String> {
             if let Some(found) = search::think(
                 &game.past,
                 &Quick::new(&Equation::best()),
+                Ideas::ALL,
                 BUDGET,
             ) {
                 println!("gaja> {}", told(&found));
@@ -76,9 +78,23 @@ fn read(file: &str) -> Result<String, String> {
     std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))
 }
 
+/// The words after a plus are the ideas that the search may use.
+fn ideas(name: &str) -> Result<Ideas, String> {
+    let mut ideas = Ideas::default();
+    for word in name.split('+').skip(1) {
+        match word {
+            "remember" => ideas.remember = true,
+            "count" => ideas.count = true,
+            "skim" => ideas.skim = true,
+            _ => return Err(format!("I don't know the idea {word}")),
+        }
+    }
+    Ok(ideas)
+}
+
 /// "first" is the score of chapter 1, and anything else is a file.
 fn equation(name: &str) -> Result<Equation, String> {
-    match name {
+    match name.split('+').next().unwrap_or(name) {
         "first" => Ok(Equation::first()),
         file => Equation::read(
             &std::fs::read(file).map_err(|e| format!("{file}: {e}"))?,
@@ -180,6 +196,7 @@ fn run(words: &[&str]) -> Result<(), String> {
             match search::think(
                 &[board],
                 &Quick::new(&Equation::best()),
+                Ideas::ALL,
                 number(budget)?.into(),
             ) {
                 Some(found) => println!("{}", told(&found)),
@@ -213,13 +230,10 @@ fn run(words: &[&str]) -> Result<(), String> {
             std::fs::write(to, found.write()).map_err(|e| e.to_string())?;
         }
         ["match", a, b, pairs] => {
-            let (one, two) = (equation(a)?, equation(b)?);
-            let [won, drawn, lost] = contest::contest(
-                &Quick::new(&one),
-                &Quick::new(&two),
-                number(pairs)?.into(),
-                5000,
-            );
+            let one = (&Quick::new(&equation(a)?), ideas(a)?);
+            let two = (&Quick::new(&equation(b)?), ideas(b)?);
+            let [won, drawn, lost] =
+                contest::contest(one, two, number(pairs)?.into(), 5000);
             println!("{a} against {b}: {won} won, {drawn} drawn, {lost} lost");
         }
         ["play"] => play(Side::White)?,
