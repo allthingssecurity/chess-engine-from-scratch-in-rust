@@ -2,7 +2,8 @@
 //! `ask`, and reads the answer from the same place.
 
 use gaja::game::Game;
-use gaja::{moves, score, search};
+use gaja::score::{Table, pawns};
+use gaja::{moves, search};
 use std::cell::RefCell;
 
 /// Room for one question or one answer. A long game needs about 3,000 bytes.
@@ -45,13 +46,14 @@ fn answer(question: &str) -> String {
     let mut told = String::new();
     if budget > 0
         && game.over().is_none()
-        && let Some(found) = search::think(&game.past, budget)
+        && let Some(found) =
+            search::think(&game.past, &Table::learned(), budget)
     {
         game.play_move(found.best);
         told = format!(
             "played {}\nscore {}\ndepth {}\n",
             found.best.name(),
-            score::pawns(found.score),
+            pawns(found.score),
             found.depth
         );
     }

@@ -2,7 +2,9 @@
 
 use gaja::board::{Board, START, Side};
 use gaja::game::Game;
-use gaja::{moves, score, search};
+use gaja::learn::Example;
+use gaja::score::Table;
+use gaja::{contest, learn, moves, score, search};
 use std::io::Write;
 
 fn number(word: &str) -> Result<u32, String> {
@@ -31,7 +33,9 @@ fn play(you: Side) -> Result<(), String> {
     game.now().show();
     while game.over().is_none() {
         if game.now().turn != you {
-            if let Some(found) = search::think(&game.past, BUDGET) {
+            if let Some(found) =
+                search::think(&game.past, &Table::learned(), BUDGET)
+            {
                 println!("gaja> {}", told(&found));
                 game.play_move(found.best);
                 game.now().show();
@@ -65,6 +69,18 @@ fn play(you: Side) -> Result<(), String> {
     Ok(())
 }
 
+fn read(file: &str) -> Result<String, String> {
+    std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))
+}
+
+/// "first" is the score of chapter 1, and anything else is a file.
+fn table(name: &str) -> Result<Table, String> {
+    match name {
+        "first" => Ok(Table::first()),
+        file => Table::read(&read(file)?),
+    }
+}
+
 fn run(words: &[&str]) -> Result<(), String> {
     match words {
         ["show"] => Board::read(START)?.show(),
@@ -85,12 +101,17 @@ fn run(words: &[&str]) -> Result<(), String> {
             println!("{}", moves::count(&board, number(depth)?));
         }
         ["score", position] => {
-            println!("{}", score::pawns(score::score(&Board::read(position)?)));
+            println!(
+                "{}",
+                score::pawns(Table::learned().score(&Board::read(position)?))
+            );
         }
         ["rank", depth, position] => {
             let board = Board::read(position)?;
             let mut last = None;
-            for (next, score) in search::rank(&board, number(depth)?) {
+            for (next, score) in
+                search::rank(&board, &Table::learned(), number(depth)?)
+            {
                 if last != Some(score) {
                     if last.is_some() {
                         println!();
@@ -104,15 +125,43 @@ fn run(words: &[&str]) -> Result<(), String> {
         }
         ["best", budget, position] => {
             let board = Board::read(position)?;
-            match search::think(&[board], number(budget)?.into()) {
+            match search::think(
+                &[board],
+                &Table::learned(),
+                number(budget)?.into(),
+            ) {
                 Some(found) => println!("{}", told(&found)),
                 None => println!("there is no move"),
             }
         }
+        ["learn", from, to] => {
+            let text = read(from)?;
+            let mut examples = Vec::new();
+            for line in text.lines() {
+                examples.push(Example::read(line)?);
+            }
+            if examples.len() < 20 {
+                return Err("these are too few positions".to_string());
+            }
+            // One in twenty is kept aside, to test on.
+            let aside =
+                examples.split_off(examples.len() - examples.len() / 20);
+            println!("{} positions, {} aside", examples.len(), aside.len());
+            let table = learn::learn(&examples, &aside, 10, |round, error| {
+                println!("round {round:2}  error {error:.4}");
+            });
+            std::fs::write(to, table.write()).map_err(|e| e.to_string())?;
+        }
+        ["match", a, b, pairs] => {
+            let (one, two) = (table(a)?, table(b)?);
+            let [won, drawn, lost] =
+                contest::contest(&one, &two, number(pairs)?.into(), 5000);
+            println!("{a} against {b}: {won} won, {drawn} drawn, {lost} lost");
+        }
         ["play"] => play(Side::White)?,
         ["play", "black"] => play(Side::Black)?,
         _ => println!(
-            "gaja {}\n\n  show [position]\n  moves <position>\n  count <moves> [position]\n  score <position>\n  rank <moves> <position>\n  best <positions> <position>\n  play [black]",
+            "gaja {}\n\n  show [position]\n  moves <position>\n  count <moves> [position]\n  score <position>\n  rank <moves> <position>\n  best <positions> <position>\n  play [black]\n  learn <positions file> <table file>\n  match <table> <table> <pairs of games>",
             env!("CARGO_PKG_VERSION")
         ),
     }
