@@ -3,26 +3,24 @@
 
 use crate::board::{Board, Side};
 use crate::contest::Dice;
-use crate::score::{Equation, NUMBERS, Pattern, place, view};
+use crate::score::{Equation, GROUPS, PLACES, group, view};
 
 /// A position with its score, ready to be learned from.
 pub struct Example {
-    /// Which number of the table each piece uses, and with which sign.
-    pieces: Vec<(usize, f32)>,
-    /// Which numbers of a pattern the pieces use, seen by White and by Black.
+    /// The board as seen by the side whose turn it is, and by the other side.
     views: [Vec<usize>; 2],
-    /// White's chance, from 0 to 1.
+    /// The chance of the side whose turn it is, from 0 to 1.
     chance: f32,
 }
 
-/// White's chance with a score in pawns: 0.5 when the score is 0.
+/// The chance with a score in pawns: 0.5 when the score is 0.
 pub fn chance(score: f32) -> f32 {
     1.0 / (1.0 + (-score / 4.0).exp())
 }
 
 impl Example {
     /// Read a line like "8/5k2/8/8/8/8/4P3/4K3 w 95". The last number is the
-    /// score in hundredths of a pawn.
+    /// score in hundredths of a pawn, from White's side.
     pub fn read(line: &str) -> Result<Example, String> {
         let (position, score) =
             line.rsplit_once(' ').ok_or("a line needs a score")?;
@@ -30,74 +28,50 @@ impl Example {
             .parse()
             .map_err(|_| format!("{score} is not a score"))?;
         let board = Board::read(position)?;
-        let mut pieces = Vec::new();
-        let mut views = [Vec::new(), Vec::new()];
-        for (square, piece) in board.squares.iter().enumerate() {
-            if let Some(piece) = *piece {
-                let sign = if piece.side == Side::White { 1.0 } else { -1.0 };
-                pieces.push((place(piece, square), sign));
-                views[0].push(view(piece, square, Side::White));
-                views[1].push(view(piece, square, Side::Black));
-            }
-        }
+        let sign = if board.turn == Side::White { 1.0 } else { -1.0 };
+        let sides = [board.turn, board.turn.other()];
         Ok(Example {
-            pieces,
-            views,
-            chance: chance(score / 100.0),
+            views: sides.map(|side| view(&board, side)),
+            chance: chance(sign * score / 100.0),
         })
-    }
-
-    /// The sum of a pattern, cut off below 0 and above 1.
-    fn cut(&self, pattern: &Pattern, side: usize) -> f32 {
-        let numbers = self.views[side].iter().map(|&at| pattern.numbers[at]);
-        (pattern.start + numbers.sum::<f32>()).clamp(0.0, 1.0)
-    }
-
-    /// The score by our equation, in pawns.
-    fn score(&self, equation: &Equation) -> f32 {
-        let mut sum = 0.0;
-        for &(at, sign) in &self.pieces {
-            sum += sign * equation.table[at];
-        }
-        for pattern in &equation.patterns {
-            let [white, black] = [0, 1].map(|side| self.cut(pattern, side));
-            sum += pattern.worth * (white * white - black * black);
-        }
-        sum
     }
 }
 
 /// How far off are we on average? 0.10 means ten chances in a hundred.
 pub fn error(examples: &[Example], equation: &Equation) -> f32 {
-    let off = |e: &Example| (chance(e.score(equation)) - e.chance).abs();
+    let off = |e: &Example| (chance(equation.value(&e.views)) - e.chance).abs();
     examples.iter().map(off).sum::<f32>() / examples.len() as f32
 }
 
 /// Go through all the examples once and nudge the numbers.
 pub fn nudge(examples: &[Example], equation: &mut Equation, rate: f32) {
     for example in examples {
-        let error = example.chance - chance(example.score(equation));
-        for &(at, sign) in &example.pieces {
-            equation.table[at] += rate * error * sign;
-        }
-        for pattern in &mut equation.patterns {
-            nudge_pattern(example, pattern, rate * error);
-        }
+        let guess = chance(equation.value(&example.views));
+        nudge_one(example, equation, rate * (example.chance - guess));
     }
 }
 
-fn nudge_pattern(example: &Example, pattern: &mut Pattern, step: f32) {
-    let worth = pattern.worth;
-    let cuts = [0, 1].map(|side| example.cut(pattern, side));
-    for (side, sign) in [(0, 1.0), (1, -1.0)] {
-        let cut = cuts[side];
-        pattern.worth += step * sign * cut * cut;
-        // Where the sum was cut off, a small change makes no difference.
-        if cut > 0.0 && cut < 1.0 {
-            let change = 0.4 * step * sign * worth * 2.0 * cut;
-            pattern.start += change;
-            for &at in &example.views[side] {
-                pattern.numbers[at] += change;
+fn nudge_one(example: &Example, equation: &mut Equation, step: f32) {
+    let patterns = equation.patterns;
+    let group = group(example.views[0].len());
+    equation.base[group] += step;
+    for (side, places) in example.views.iter().enumerate() {
+        let worth = equation.worth_at(group, side);
+        let mut changes = equation.sums(places);
+        for (pattern, change) in changes.iter_mut().enumerate() {
+            let cut = change.clamp(0.0, 1.0);
+            // Where the sum was cut off, a small change makes no difference.
+            let inside = cut > 0.0 && cut < 1.0;
+            let effect = equation.worth[worth + pattern] * 2.0 * cut;
+            *change = if inside { 0.4 * step * effect } else { 0.0 };
+            equation.worth[worth + pattern] += step * cut * cut;
+            equation.start[pattern] += *change;
+        }
+        for &at in places {
+            equation.table[at][side] += step;
+            let row = &mut equation.numbers[at * patterns..][..patterns];
+            for (number, change) in row.iter_mut().zip(&changes) {
+                *number += change;
             }
         }
     }
@@ -108,15 +82,22 @@ fn nudge_pattern(example: &Example, pattern: &mut Pattern, step: f32) {
 pub fn blank(patterns: usize) -> Equation {
     let mut dice = Dice(2026);
     let mut small = || dice.below(2001) as f32 / 20_000.0 - 0.05;
+    let numbers = (0..PLACES * patterns).map(|_| small()).collect();
+    let worth = (0..2 * GROUPS * patterns).map(|at| {
+        let (row, pattern) = (at / patterns, at % patterns);
+        if (row + pattern).is_multiple_of(2) {
+            0.5
+        } else {
+            -0.5
+        }
+    });
     Equation {
-        table: vec![0.0; NUMBERS],
-        patterns: (0..patterns)
-            .map(|number| Pattern {
-                start: 0.3,
-                numbers: (0..2 * NUMBERS).map(|_| small()).collect(),
-                worth: if number % 2 == 0 { 0.5 } else { -0.5 },
-            })
-            .collect(),
+        patterns,
+        base: vec![0.0; GROUPS],
+        table: vec![[0.0; 2]; PLACES],
+        start: vec![0.3; patterns],
+        numbers,
+        worth: worth.collect(),
     }
 }
 
@@ -163,7 +144,9 @@ mod tests {
         for _ in 0..500 {
             nudge(&examples, &mut equation, 0.5);
         }
-        assert!((equation.table[12] - 1.0).abs() < 0.001);
+        let value = |e: &Example| equation.value(&e.views);
+        assert!((value(&examples[0]) - 1.0).abs() < 0.001);
+        assert!((value(&examples[1]) + 1.0).abs() < 0.001);
     }
 
     #[test]
@@ -181,17 +164,6 @@ mod tests {
                 assert!(after < before || after < 1e-4, "{before} {after}");
             }
         }
-    }
-
-    #[test]
-    fn learning_and_the_engine_count_in_the_same_way() {
-        let position =
-            "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b";
-        let example = Example::read(&format!("{position} 0")).unwrap();
-        let equation = Equation::learned();
-        let engine = equation.score(&Board::read(position).unwrap());
-        let ours = (example.score(&equation) * 100.0).round() as i32;
-        assert!((engine - ours).abs() <= 1, "{engine} {ours}");
     }
 
     #[test]

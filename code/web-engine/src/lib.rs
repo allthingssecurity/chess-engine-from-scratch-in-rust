@@ -47,7 +47,7 @@ fn answer(question: &str) -> String {
     if budget > 0
         && game.over().is_none()
         && let Some(found) =
-            search::think(&game.past, &Equation::learned(), budget)
+            search::think(&game.past, &Equation::best(), budget)
     {
         game.play_move(found.best);
         told = format!(

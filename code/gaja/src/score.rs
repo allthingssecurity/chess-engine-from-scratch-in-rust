@@ -1,7 +1,7 @@
 //! The equation: a table, where every piece brings one number, and patterns,
 //! which look at all the pieces together. Above zero is good for White.
 
-use crate::board::{Board, Kind, Piece, Side};
+use crate::board::{Board, Kind, Side};
 use crate::moves::jumps;
 use crate::search::MATE;
 
@@ -26,157 +26,183 @@ const KINDS: [Kind; 6] = [
     Kind::King,
 ];
 
-/// How many numbers there are: six kinds of pieces on 64 squares.
-pub const NUMBERS: usize = 6 * 64;
+/// The places in a view: six kinds of own pieces on 64 squares, and then the
+/// same for the pieces of the other side.
+pub const PLACES: usize = 2 * 6 * 64;
 
-/// Which number belongs to this piece on this square? Black looks at the board
-/// from the other end, so for Black we turn the rows around.
-pub fn place(piece: Piece, square: usize) -> usize {
-    let square = match piece.side {
-        Side::White => square,
-        Side::Black => square ^ 56,
-    };
-    piece.kind as usize * 64 + square
-}
+/// How many groups there are, by the number of pieces on the board.
+pub const GROUPS: usize = 8;
 
-/// The same for a pattern, which sees the board from one side. It has 384
-/// numbers for the pieces of that side, and 384 for the pieces of the other.
-pub fn view(piece: Piece, square: usize, side: Side) -> usize {
-    let own = Piece { side, ..piece };
-    if piece.side == side {
-        place(own, square)
-    } else {
-        NUMBERS + place(own, square)
+/// The board as one side sees it: the places of all the pieces.
+pub fn view(board: &Board, side: Side) -> Vec<usize> {
+    let mut turn = if side == Side::White { 0 } else { 56 };
+    if board.king(side).is_some_and(|king| king % 8 >= 4) {
+        turn ^= 7;
     }
-}
-
-pub struct Pattern {
-    /// The sum begins with this.
-    pub start: f32,
-    /// What each piece adds to the sum.
-    pub numbers: Vec<f32>,
-    /// What it is worth in pawns if the pattern fits completely.
-    pub worth: f32,
-}
-
-impl Pattern {
-    /// How well does the pattern fit for this side? From 0 to 1.
-    pub fn fit(&self, board: &Board, side: Side) -> f32 {
-        let mut sum = self.start;
-        for (square, piece) in board.squares.iter().enumerate() {
-            if let Some(piece) = *piece {
-                sum += self.numbers[view(piece, square, side)];
-            }
+    let mut places = Vec::new();
+    for (square, piece) in board.squares.iter().enumerate() {
+        if let Some(piece) = *piece {
+            let half = if piece.side == side { 0 } else { PLACES / 2 };
+            places.push(half + piece.kind as usize * 64 + (square ^ turn));
         }
-        let cut = sum.clamp(0.0, 1.0);
-        cut * cut
     }
+    places
 }
 
+/// The group of a position: 0 with up to 5 pieces, 7 with 30 and more.
+pub fn group(pieces: usize) -> usize {
+    (pieces.saturating_sub(2) / 4).min(GROUPS - 1)
+}
+
+/// Everything is in pawns, seen by the side whose turn it is. In each pair the
+/// first number is for that side and the second for the other one.
 pub struct Equation {
-    /// In pawns.
-    pub table: Vec<f32>,
-    pub patterns: Vec<Pattern>,
+    /// How many patterns there are.
+    pub patterns: usize,
+    /// A number for each group.
+    pub base: Vec<f32>,
+    /// A pair for each place.
+    pub table: Vec<[f32; 2]>,
+    /// The sum of each pattern begins with this.
+    pub start: Vec<f32>,
+    /// What a piece adds to the sums: a row of patterns for each place.
+    pub numbers: Vec<f32>,
+    /// A row of patterns for the first side and one for the other, per group.
+    pub worth: Vec<f32>,
 }
 
 impl Equation {
     /// The score of chapter 1, written as an equation.
     pub fn first() -> Equation {
-        let mut numbers = Vec::new();
+        let mut own = Vec::new();
         for kind in KINDS {
             for square in 0..64 {
                 let knight = kind == Kind::Knight;
                 let extra = if knight { 10 * jumps(square) } else { 0 };
-                numbers.push((worth(kind) + extra) as f32 / 100.0);
+                own.push((worth(kind) + extra) as f32 / 100.0);
             }
         }
+        // Each side adds its own pieces, and subtracts nothing.
+        let table = (0..PLACES).map(|at| match own.get(at) {
+            Some(&number) => [number, -number],
+            None => [0.0, 0.0],
+        });
         Equation {
-            table: numbers,
-            patterns: Vec::new(),
+            patterns: 0,
+            base: vec![0.0; GROUPS],
+            table: table.collect(),
+            start: Vec::new(),
+            numbers: Vec::new(),
+            worth: Vec::new(),
         }
     }
 
-    /// The equation that we have learned in chapter 8.
-    pub fn learned() -> Equation {
-        Equation::read(include_str!("../../data/one.txt")).unwrap()
+    /// The equation that the engine plays with.
+    pub fn best() -> Equation {
+        let file = include_bytes!("../../data/sixty-four.cheq");
+        Equation::read(file).unwrap()
     }
 
-    /// The first part: every piece brings its number. In pawns.
-    pub fn table_score(&self, board: &Board) -> f32 {
-        let mut sum = 0.0;
-        for (square, piece) in board.squares.iter().enumerate() {
-            let Some(piece) = *piece else { continue };
-            let number = self.table[place(piece, square)];
-            match piece.side {
-                Side::White => sum += number,
-                Side::Black => sum -= number,
+    /// The sums of all patterns for one view of the board.
+    pub fn sums(&self, places: &[usize]) -> Vec<f32> {
+        let mut sums = self.start.clone();
+        for &at in places {
+            let row = &self.numbers[at * self.patterns..][..self.patterns];
+            for (sum, number) in sums.iter_mut().zip(row) {
+                *sum += number;
             }
         }
-        sum
+        sums
     }
 
-    /// Both parts together, in hundredths of a pawn.
+    /// Where the numbers of worth begin for a group and a side.
+    pub fn worth_at(&self, group: usize, side: usize) -> usize {
+        (group * 2 + side) * self.patterns
+    }
+
+    /// The score in pawns, seen by the side of the first view.
+    pub fn value(&self, views: &[Vec<usize>; 2]) -> f32 {
+        let group = group(views[0].len());
+        let mut value = self.base[group];
+        for (side, places) in views.iter().enumerate() {
+            for &at in places {
+                value += self.table[at][side];
+            }
+            let worth = &self.worth[self.worth_at(group, side)..];
+            for (sum, worth) in self.sums(places).iter().zip(worth) {
+                value += worth * fit(*sum);
+            }
+        }
+        value
+    }
+
+    /// The score in hundredths of a pawn. Above zero is good for White.
     pub fn score(&self, board: &Board) -> i32 {
-        let mut sum = self.table_score(board);
-        for pattern in &self.patterns {
-            let white = pattern.fit(board, Side::White);
-            let black = pattern.fit(board, Side::Black);
-            sum += pattern.worth * (white - black);
+        let sides = [board.turn, board.turn.other()];
+        let value = self.value(&sides.map(|side| view(board, side)));
+        let value = (value * 100.0).round() as i32;
+        match board.turn {
+            Side::White => value,
+            Side::Black => -value,
         }
-        (sum * 100.0).round() as i32
     }
 
-    /// Everything as small boards, with row 8 at the top, as we look at them.
-    pub fn write(&self) -> String {
-        let mut text = String::new();
-        boards(&mut text, &self.table, "in the table");
-        for pattern in &self.patterns {
-            text += "\nPattern\nstart and worth\n";
-            text += &format!("{:.3} {:.3}\n", pattern.start, pattern.worth);
-            let (own, other) = pattern.numbers.split_at(NUMBERS);
-            boards(&mut text, own, "of this side");
-            boards(&mut text, other, "of the other side");
-        }
-        text
+    /// All the numbers as bytes, four for each. This is the file format.
+    pub fn write(&self) -> Vec<u8> {
+        let mut bytes = b"CHEQ".to_vec();
+        bytes.extend(1u32.to_le_bytes());
+        bytes.extend((self.patterns as u32).to_le_bytes());
+        // In the file the scores are in hundredths of a pawn.
+        let mut put = |numbers: &[f32], unit: f32| {
+            for number in numbers {
+                bytes.extend((number * unit).to_le_bytes());
+            }
+        };
+        put(self.table.as_flattened(), 100.0);
+        put(&self.base, 100.0);
+        put(&self.numbers, 1.0);
+        put(&self.start, 1.0);
+        put(&self.worth, 100.0);
+        bytes
     }
 
-    pub fn read(text: &str) -> Result<Equation, String> {
-        let words = text.split_whitespace();
-        let found: Vec<f32> =
-            words.filter_map(|word| word.parse().ok()).collect();
-        let one = 2 + 2 * NUMBERS;
-        if found.len() < NUMBERS || !(found.len() - NUMBERS).is_multiple_of(one)
-        {
-            return Err(format!("{} numbers don't fit", found.len()));
+    pub fn read(bytes: &[u8]) -> Result<Equation, String> {
+        let head: [u32; 3] = std::array::from_fn(|i| {
+            let four = bytes.get(4 * i..4 * i + 4).unwrap_or(&[0; 4]);
+            u32::from_le_bytes(four.try_into().unwrap())
+        });
+        if head[0] != u32::from_le_bytes(*b"CHEQ") || head[1] != 1 {
+            return Err("this is not an equation that we can read".to_string());
         }
-        let turned =
-            |part: &[f32]| (0..part.len()).map(|at| part[at ^ 56]).collect();
-        let (table, rest) = found.split_at(NUMBERS);
+        let patterns = head[2] as usize;
+        let count = 2 * PLACES + GROUPS + patterns * (PLACES + 1 + 2 * GROUPS);
+        if patterns > 4096 || bytes.len() != 12 + 4 * count {
+            return Err("the file has the wrong length".to_string());
+        }
+        let (fours, _) = bytes[12..].as_chunks();
+        let mut all = fours.iter().map(|&four| f32::from_le_bytes(four));
+        let mut take = |count: usize, unit: f32| -> Vec<f32> {
+            all.by_ref()
+                .take(count)
+                .map(|number| number / unit)
+                .collect()
+        };
+        let table = take(2 * PLACES, 100.0);
         Ok(Equation {
-            table: turned(table),
-            patterns: rest
-                .chunks(one)
-                .map(|part| Pattern {
-                    start: part[0],
-                    worth: part[1],
-                    numbers: turned(&part[2..]),
-                })
-                .collect(),
+            patterns,
+            table: table.as_chunks().0.to_vec(),
+            base: take(GROUPS, 100.0),
+            numbers: take(PLACES * patterns, 1.0),
+            start: take(patterns, 1.0),
+            worth: take(2 * GROUPS * patterns, 100.0),
         })
     }
 }
 
-fn boards(text: &mut String, numbers: &[f32], whose: &str) {
-    for kind in KINDS {
-        *text += &format!("{kind:?} {whose}\n");
-        for row in (0..8).rev() {
-            for column in 0..8 {
-                let at = kind as usize * 64 + row * 8 + column;
-                *text += &format!("{:7.3}", numbers[at]);
-            }
-            text.push('\n');
-        }
-    }
+/// How well does a pattern fit, from 0 to 1? Cut off the sum and square it.
+pub fn fit(sum: f32) -> f32 {
+    let cut = sum.clamp(0.0, 1.0);
+    cut * cut
 }
 
 /// A score in pawns, with its sign: 80 is "+0.80".
@@ -193,6 +219,13 @@ pub fn pawns(score: i32) -> String {
 mod tests {
     use super::*;
 
+    const GAME: &str =
+        "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq -";
+
+    fn board(text: &str) -> Board {
+        Board::read(text).unwrap()
+    }
+
     #[test]
     fn the_scores_of_chapter_1() {
         let scores = [
@@ -202,45 +235,46 @@ mod tests {
             ("6k1/5ppp/8/1p6/3n4/8/PP3PPP/6K1 w", "-2.80"),
         ];
         for (position, expected) in scores {
-            let score =
-                Equation::first().score(&Board::read(position).unwrap());
-            assert_eq!(pawns(score), expected);
+            assert_eq!(
+                pawns(Equation::first().score(&board(position))),
+                expected
+            );
         }
     }
 
     #[test]
-    fn both_sides_are_treated_alike() {
-        let equation = Equation::learned();
-        let a = Board::read("4k3/pp6/8/3n4/8/8/P7/4KR2 w").unwrap();
-        let b = Board::read("4kr2/p7/8/8/3N4/8/PP6/4K3 w").unwrap();
-        assert_eq!(equation.score(&a), -equation.score(&b));
+    fn turning_the_board_changes_only_the_sign() {
+        let equation = Equation::best();
+        let a = board("4k3/pp6/8/3n4/8/8/P7/4KR2 w");
+        let turned = board("4kr2/p7/8/8/3N4/8/PP6/4K3 b");
+        assert_eq!(equation.score(&a), -equation.score(&turned));
+        let left_and_right = board("3k4/6pp/8/4n3/8/8/7P/2RK4 w");
+        assert_eq!(equation.score(&a), equation.score(&left_and_right));
     }
 
     #[test]
     fn a_written_equation_can_be_read_again() {
-        let equation = Equation::learned();
+        let equation = Equation::best();
         let again = Equation::read(&equation.write()).unwrap();
-        assert_eq!(again.table, equation.table);
-        assert_eq!(again.patterns.len(), equation.patterns.len());
-        assert_eq!(again.patterns[0].numbers, equation.patterns[0].numbers);
-        assert!(Equation::read("1 2 3").is_err());
+        assert_eq!(again.patterns, 64);
+        assert_eq!(again.score(&board(GAME)), equation.score(&board(GAME)));
+        for bytes in [&b""[..], b"CHEQ", b"something else, and long enough"] {
+            assert!(Equation::read(bytes).is_err());
+        }
+        assert!(Equation::read(&equation.write()[1..]).is_err());
+    }
+
+    #[test]
+    fn the_groups_go_by_the_number_of_pieces() {
+        let groups = [2, 5, 6, 9, 10, 29, 30, 32].map(group);
+        assert_eq!(groups, [0, 0, 1, 1, 2, 6, 7, 7]);
     }
 
     #[test]
     fn two_bishops_are_worth_more_than_twice_one() {
-        // The pattern of section 8.2: every own bishop adds a half.
-        let mut numbers = vec![0.0; 2 * NUMBERS];
-        numbers[2 * 64..3 * 64].fill(0.5);
-        let pattern = Pattern {
-            start: 0.0,
-            numbers,
-            worth: 0.4,
-        };
-        let fit = |text| pattern.fit(&Board::read(text).unwrap(), Side::White);
-        assert_eq!(fit("4k3/8/8/8/8/8/8/4K3 w"), 0.0);
-        assert_eq!(fit("4k3/8/8/8/8/8/8/2B1K3 w"), 0.25);
-        assert_eq!(fit("4k3/8/8/8/8/8/8/2B1KB2 w"), 1.0);
-        assert_eq!(fit("4k3/8/8/8/8/8/2B5/2B1KB2 w"), 1.0);
-        assert_eq!(fit("2b1kb2/8/8/8/8/8/8/4K3 w"), 0.0);
+        assert_eq!(
+            [0.0, 0.5, 1.0, 1.5, -0.5].map(fit),
+            [0.0, 0.25, 1.0, 1.0, 0.0]
+        );
     }
 }

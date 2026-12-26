@@ -164,6 +164,15 @@ impl Board {
         })
     }
 
+    /// Where is the king of this side?
+    pub fn king(&self, side: Side) -> Option<usize> {
+        let king = Some(Piece {
+            side,
+            kind: Kind::King,
+        });
+        self.squares.iter().position(|&piece| piece == king)
+    }
+
     /// The same position: the same pieces, and the same moves are possible.
     pub fn same(&self, other: &Board) -> bool {
         self.turn == other.turn

@@ -34,7 +34,7 @@ fn play(you: Side) -> Result<(), String> {
     while game.over().is_none() {
         if game.now().turn != you {
             if let Some(found) =
-                search::think(&game.past, &Equation::learned(), BUDGET)
+                search::think(&game.past, &Equation::best(), BUDGET)
             {
                 println!("gaja> {}", told(&found));
                 game.play_move(found.best);
@@ -77,23 +77,10 @@ fn read(file: &str) -> Result<String, String> {
 fn equation(name: &str) -> Result<Equation, String> {
     match name {
         "first" => Ok(Equation::first()),
-        file => Equation::read(&read(file)?),
+        file => Equation::read(
+            &std::fs::read(file).map_err(|e| format!("{file}: {e}"))?,
+        ),
     }
-}
-
-/// The score of a position, with what each part of the equation gives.
-fn parts(board: &Board) {
-    let equation = Equation::learned();
-    println!("table    {:+.2}", equation.table_score(board));
-    for pattern in &equation.patterns {
-        let white = pattern.fit(board, Side::White);
-        let black = pattern.fit(board, Side::Black);
-        println!(
-            "pattern  {:+.2}  fits {white:.2} for White, {black:.2} for Black",
-            pattern.worth * (white - black)
-        );
-    }
-    println!("score    {}", score::pawns(equation.score(board)));
 }
 
 fn run(words: &[&str]) -> Result<(), String> {
@@ -118,17 +105,14 @@ fn run(words: &[&str]) -> Result<(), String> {
         ["score", position] => {
             println!(
                 "{}",
-                score::pawns(
-                    Equation::learned().score(&Board::read(position)?)
-                )
+                score::pawns(Equation::best().score(&Board::read(position)?))
             );
         }
-        ["parts", position] => parts(&Board::read(position)?),
         ["rank", depth, position] => {
             let board = Board::read(position)?;
             let mut last = None;
             for (next, score) in
-                search::rank(&board, &Equation::learned(), number(depth)?)
+                search::rank(&board, &Equation::best(), number(depth)?)
             {
                 if last != Some(score) {
                     if last.is_some() {
@@ -145,7 +129,7 @@ fn run(words: &[&str]) -> Result<(), String> {
             let board = Board::read(position)?;
             match search::think(
                 &[board],
-                &Equation::learned(),
+                &Equation::best(),
                 number(budget)?.into(),
             ) {
                 Some(found) => println!("{}", told(&found)),
@@ -187,7 +171,7 @@ fn run(words: &[&str]) -> Result<(), String> {
         ["play"] => play(Side::White)?,
         ["play", "black"] => play(Side::Black)?,
         _ => println!(
-            "gaja {}\n\n  show [position]\n  moves <position>\n  count <moves> [position]\n  score <position>\n  parts <position>\n  rank <moves> <position>\n  best <positions> <position>\n  play [black]\n  learn <patterns> <positions file> <equation file>\n  match <equation> <equation> <pairs of games>",
+            "gaja {}\n\n  show [position]\n  moves <position>\n  count <moves> [position]\n  score <position>\n  rank <moves> <position>\n  best <positions> <position>\n  play [black]\n  learn <patterns> <positions file> <equation file>\n  match <equation> <equation> <pairs of games>",
             env!("CARGO_PKG_VERSION")
         ),
     }

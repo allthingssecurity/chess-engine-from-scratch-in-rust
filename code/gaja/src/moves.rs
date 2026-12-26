@@ -214,11 +214,7 @@ pub fn attacked(board: &Board, square: usize, side: Side) -> bool {
 
 /// Is the king of this side attacked?
 pub fn in_check(board: &Board, side: Side) -> bool {
-    let king = Some(Piece {
-        side,
-        kind: Kind::King,
-    });
-    match board.squares.iter().position(|&piece| piece == king) {
+    match board.king(side) {
         Some(square) => attacked(board, square, side.other()),
         None => false,
     }
